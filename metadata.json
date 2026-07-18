@@ -1,0 +1,8 @@
+{
+  "name": "Remix: Chord Parser",
+  "description": "Convert PDF chord sheets into editable, transposable structured digital sheets with real-time alignment and PDF comparison.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
