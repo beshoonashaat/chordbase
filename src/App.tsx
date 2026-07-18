@@ -27,6 +27,8 @@ import {
 } from "./lib/supabase";
 import { createBlankSong, cloneSong, generateId } from "./lib/songHelpers";
 import { extractPdfLayoutBlocks } from "./lib/pdfParser";
+import { parsePdfDeterministically } from "./lib/deterministicParser";
+import { DocumentAnalysisPipeline } from "./lib/documentAnalysisPipeline";
 import { transposeChord } from "./lib/transpose";
 import { exportToPlainText } from "./lib/export";
 import SongList from "./components/SongList";
@@ -850,38 +852,86 @@ export default function App() {
       updateQueueItem(id, { 
         status: 'parsing', 
         progress: 60, 
-        log: isScanned ? "Gemini Visual OCR (scanned doc)..." : "Interpreting chord alignment..." 
+        log: isScanned ? "Processing scanned PDF schema..." : "Interpreting chord alignment client-side..." 
       });
 
       let parsedSongResult: any = null;
 
       if (!isScanned) {
-        const response = await fetch("/api/parse-layout", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ blocks }),
-          signal: abortController.signal
-        });
-        
-        if (!response.ok) {
-          const errData = await response.json();
-          throw new Error(errData.error || "Failed to parse selectable text");
-        }
-        parsedSongResult = await response.json();
+        // Run mathematical client-side layout reconstruction parser
+        const result = parsePdfDeterministically(blocks, file.name);
+
+        const tempSong = {
+          id: result.id,
+          metadata: result.metadata,
+          sections: result.sections,
+          pdfDataUrl: "",
+          pdfFileName: file.name,
+          createdAt: result.createdAt
+        };
+
+        const pipeline = new DocumentAnalysisPipeline();
+        const pipelineResult = pipeline.run(tempSong as any, false, blocks, file.name);
+
+        parsedSongResult = {
+          ...result,
+          pipeline: pipelineResult
+        };
       } else {
-        const cleanBase64 = base64DataUrl.split(",")[1];
-        const response = await fetch("/api/parse-pdf", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pdfBase64: cleanBase64 }),
-          signal: abortController.signal
+        // Scanned layout client-side fallback builder
+        const result = {
+          id: `song_scanned_${Math.random().toString(36).substring(2, 9)}`,
+          metadata: {
+            title: file.name.replace(/\.[^/.]+$/, "").trim() || "Scanned PDF Chord Sheet",
+            artist: "Manual Editor",
+            originalKey: "C",
+            tempo: "120",
+            timeSignature: "4/4",
+            capo: "0",
+            comments: "OCR fallback warning activated."
+          },
+          sections: [
+            {
+              id: "sec_1",
+              type: "verse" as any,
+              label: "Verse 1",
+              lines: [
+                {
+                  id: "line_1",
+                  lyrics: "Scanned document detected. Digital text layer is empty.",
+                  anchors: [],
+                  y: 50,
+                  pageIndex: 0
+                },
+                {
+                  id: "line_2",
+                  lyrics: "Please use our digital chord sheet builder or upload a selectable-text PDF.",
+                  anchors: [],
+                  y: 100,
+                  pageIndex: 0
+                }
+              ]
+            }
+          ],
+          createdAt: new Date().toISOString()
+        };
+
+        const pipeline = new DocumentAnalysisPipeline();
+        const pipelineResult = pipeline.run(result as any, true, [], file.name);
+
+        pipelineResult.stagesCompleted.push({
+          stage: 6,
+          name: "OCR Fallback",
+          status: "warning",
+          message: "Scanned document detected. AI-based visual OCR has been disabled for safety and security. Parsing empty text layer returned 0 blocks.",
+          timestamp: new Date().toISOString(),
+          confidence: 0.1
         });
 
-        if (!response.ok) {
-          const errData = await response.json();
-          throw new Error(errData.error || "Failed multimodal visual OCR");
-        }
-        parsedSongResult = await response.json();
+        parsedSongResult = {
+          ...result,
+          pipeline: pipelineResult
+        };
       }
 
       if (abortController.signal.aborted) {
